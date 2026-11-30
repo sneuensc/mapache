@@ -432,8 +432,13 @@ def read_sample_file():
         ## check if all IDs per LB and SM are unique
         all_fastq = db.groupby(["ID", "LB", "SM"])["ID"].agg(["count"]).reset_index()
         if max(all_fastq["count"]) > 1:
+            dups = all_fastq[all_fastq["count"] > 1]
+            dup_str = "\n".join(
+                f"  SM={r.SM}, LB={r.LB}, ID={r.ID} ({r.count}x)"
+                for r in dups.itertuples(index=False)
+            )
             LOGGER.error(
-                f"ERROR: The ID's {all_fastq['ID']} are not uniq within library and sample!"
+                f"ERROR: The following ID's are not unique within library and sample:\n{dup_str}"
             )
             sys.exit(1)
 
