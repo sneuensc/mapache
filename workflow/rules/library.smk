@@ -65,7 +65,7 @@ rule markduplicates:
     params:
         params=lambda wildcards: get_paramGrp(
             ["remove_duplicates", "params_markduplicates"],
-            "--REMOVE_DUPLICATES true",
+            "--REMOVE_DUPLICATES true --VALIDATION_STRINGENCY LENIENT",
             wildcards,
         ),
         java_mem_overhead_factor=float(
@@ -85,7 +85,7 @@ rule markduplicates:
         mem=$(echo "{resources.mem_mb} * (1.0 - {params.java_mem_overhead_factor}) / 1" | bc);  # /1 is to remove decimals
         picard MarkDuplicates -Xmx${{mem}}M \
             --INPUT {input} --OUTPUT {output.bam} --METRICS_FILE {output.stats} \
-            {params.params} --ASSUME_SORT_ORDER coordinate --VALIDATION_STRINGENCY LENIENT 2> {log};
+            {params.params} --ASSUME_SORT_ORDER coordinate 2> {log};
         """
 
 
@@ -112,7 +112,7 @@ rule markduplicates_keep_duplicates:
     params:
         params=lambda wildcards: get_paramGrp(
             ["remove_duplicates", "params_markduplicates"],
-            "--REMOVE_DUPLICATES true",
+            "--REMOVE_DUPLICATES=TRUE --VALIDATION_STRINGENCY=LENIENT",
             wildcards,
         ),
         java_mem_overhead_factor=float(
@@ -130,10 +130,11 @@ rule markduplicates_keep_duplicates:
         "--- MARKDUPLICATES {output.bam}"
     shell:
         """
+        params=$(echo "{params.params}" | sed 's/--REMOVE_DUPLICATES=TRUE//g');
         mem=$(echo "{resources.mem_mb} * (1.0 - {params.java_mem_overhead_factor}) / 1" | bc);  # /1 is to remove decimals
         picard MarkDuplicates -Xmx${{mem}}M \
             --INPUT {input} --OUTPUT {output.bam}.temp --METRICS_FILE {output.stats} \
-            {params.params} --ASSUME_SORT_ORDER coordinate --VALIDATION_STRINGENCY LENIENT 2> {log}
+            $params --ASSUME_SORT_ORDER coordinate 2> {log}
         samtools view -b -F 1024 -U {output.duplicate} {output.bam}.temp > {output.bam}
         samtools index {output.duplicate}
         rm {output.bam}.temp
