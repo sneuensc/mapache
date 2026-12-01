@@ -21,6 +21,7 @@ rule get_fastq_remote:
     resources:
         mem_mb=lambda wildcards, attempt: get_memory_alloc("download", attempt, 2),
         runtime=lambda wildcards, attempt: get_runtime_alloc("download", attempt, 10),
+        download=1,  ## max parallel downloads: config 'download: max_parallel'
     params:
         ftp=get_fastq_name_original,
         md5=get_md5_of_ID,
@@ -28,24 +29,49 @@ rule get_fastq_remote:
             ["download", "tries"], "3", wildcards
         ),
     message:
-        "--- GET REMOTE FASTQ FILE {input}"
+        "--- GET REMOTE FASTQ FILE {params.ftp}"
     log:
         "{folder}/01_fastq/00_reads/00_files_orig/{sm}/{lb}/{idd}.fastq.gz.log",
     shell:
         """
-        ## download file
-        wget -c --tries={params.tries} -O {output} {params.ftp} > {log} 2>&1;
+        ## download to a '.part' file (not a Snakemake output, so it survives failed
+        ## jobs and 'wget -c' can resume it); move it to {output} only once verified
+        part="{output}.part"
+        md5_expected="{params.md5}"
+        tries={params.tries}
+        : > {log}
 
-        ## test md5sum if available
-        if [ "{params.md5}" == "''" ] ; then
-            echo "WARNING: Downloaded fastq file '{params.ftp}' has no md5sum to verify the download!" | tee -a {log};
-        else
-            md5_actual=$(md5sum {output} | cut -d' ' -f1);
-            if [ "$md5_actual" != "{params.md5}" ]; then
-                echo "ERROR: Downloaded fastq file '{params.ftp}' has a wrong md5sum ($md5_actual != {params.md5})!" | tee -a {log};
-                exit 1;
+        for i in $(seq 1 $tries); do
+            echo "=== Attempt $i/$tries: downloading '{params.ftp}'" >> {log}
+            if wget -c --tries=5 --retry-connrefused --waitretry=30 \
+                    --timeout=60 --read-timeout=300 \
+                    -O "$part" "{params.ftp}" >> {log} 2>&1; then
+
+                if [ -z "$md5_expected" ] || [ "$md5_expected" == "''" ]; then
+                    echo "WARNING: Downloaded fastq file '{params.ftp}' has no md5sum to verify the download; checking gzip integrity instead." >> {log}
+                    if gzip -t "$part" >> {log} 2>&1; then
+                        mv "$part" {output}
+                        exit 0
+                    fi
+                    echo "ERROR: gzip integrity check failed." >> {log}
+                else
+                    md5_actual=$(md5sum "$part" | cut -d' ' -f1)
+                    if [ "$md5_actual" == "$md5_expected" ]; then
+                        mv "$part" {output}
+                        exit 0
+                    fi
+                    echo "ERROR: wrong md5sum ($md5_actual != $md5_expected)." >> {log}
+                fi
+                ## corrupt file: restart from scratch
+                rm -f "$part"
+            else
+                echo "ERROR: wget failed (exit code $?)." >> {log}
             fi
-        fi
+            sleep $((60 * i))
+        done
+
+        echo "ERROR: Could not download fastq file '{params.ftp}' after $tries attempts!" | tee -a {log}
+        exit 1
         """
 
 
@@ -140,9 +166,9 @@ checkpoint fastq_split:
             "{folder}/01_fastq/00_reads/01_files_split/{sm}/{lb}/{idd}"
         )),
         chunks="{folder}/01_fastq/00_reads/01_files_split/{sm}/{lb}/{idd}_chunks.txt",
-    params:
+    params: ## int(float("1e7")): float needed to read correctly scientific notations.
         nb_reads=lambda wildcards: int(
-            get_paramGrp(["fastq_split", "nb_reads"], 0, wildcards)
+            float(get_paramGrp(["fastq_split", "nb_reads"], 0, wildcards))
         ),
     threads: get_threads("fastq_split", 1)
     resources:
