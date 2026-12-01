@@ -38,6 +38,12 @@ else:
 memory_increment_ratio = float(get_param(["memory_increment_ratio"], 1))
 runtime_increment_ratio = float(get_param(["runtime_increment_ratio"], 0))
 
+## limit the number of simultaneous downloads (rule 'get_fastq_remote' uses download=1);
+## a value given on the command line ('--resources download=N') takes precedence
+workflow.global_resources.setdefault(
+    "download", int(float(get_param(["download", "max_parallel"], 4)))
+)
+
 ## software versions
 module_samtools = get_param(["envmodules", "samtools"], "")
 module_bowtie2 = get_param(["envmodules", "bowtie2"], "")
